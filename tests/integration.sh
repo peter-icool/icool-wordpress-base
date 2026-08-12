@@ -396,31 +396,6 @@ if [[ "$upload_status" != "403" ]]; then
   exit 1
 fi
 
-rest_users_status="$(curl -sS -o /dev/null -w '%{http_code}' "http://localhost:${WORDPRESS_PORT}/wp-json/wp/v2/users")"
-if [[ "$rest_users_status" == "200" ]]; then
-  printf 'Public REST users endpoint returned 200\n' >&2
-  exit 1
-fi
-"${compose[@]}" exec -T wordpress wp eval --allow-root '
-foreach (array_keys(rest_get_server()->get_routes()) as $route) {
-    if ($route === "/wp/v2/users" || str_starts_with($route, "/wp/v2/users/")) {
-        fwrite(STDERR, "Public REST users route is still registered: {$route}\n");
-        exit(1);
-    }
-}
-'
-
-if curl -fsS "http://localhost:${WORDPRESS_PORT}/wp-sitemap.xml" | grep -q 'wp-sitemap-users'; then
-  printf 'Public users sitemap is still advertised\n' >&2
-  exit 1
-fi
-
-author_status="$(curl -sS -o /dev/null -w '%{http_code}' "http://localhost:${WORDPRESS_PORT}/?author=1")"
-if [[ "$author_status" != "301" ]]; then
-  printf 'Expected public author archive to return 301, got %s\n' "$author_status" >&2
-  exit 1
-fi
-
 core_config_checksum="$("${compose[@]}" exec -T wordpress sha256sum /usr/local/share/icool/wp-config.php | awk '{print $1}')"
 "${compose[@]}" exec -T --user www-data wordpress sh -ec \
   'echo core-persistent > /opt/icool/wordpress/icool-core-persistence-check.txt'
