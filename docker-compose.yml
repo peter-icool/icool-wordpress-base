@@ -1,0 +1,105 @@
+name: icool-wordpress-local
+
+services:
+  wordpress:
+    image: ${ICOOL_WORDPRESS_IMAGE:-icool-wordpress-base:local}
+    build:
+      context: .
+      dockerfile: Dockerfile
+      args:
+        WORDPRESS_IMAGE: ${WORDPRESS_IMAGE:-wordpress:7.0.2-php8.3-fpm@sha256:156fcc1c663bbbcd16a123f041f01424aa2ccde8361f55a3871e31c49d3b80d5}
+        COMPOSER_IMAGE: ${COMPOSER_IMAGE:-composer:2.10.2@sha256:5946476338742b200bb9ff88f8be56275ddae4b3949c72305cb0dbf10cfcb760}
+        PLATFORM_VERSION: ${PLATFORM_VERSION:-0.4.0}
+        PHP_LINE: ${PHP_LINE:-8.3}
+        WP_CLI_VERSION: ${WP_CLI_VERSION:-2.12.0}
+        PHPREDIS_VERSION: ${PHPREDIS_VERSION:-6.3.0}
+    ports:
+      - "${WORDPRESS_PORT:-8080}:8080"
+    environment:
+      PORT: "8080"
+      WORDPRESS_DB_HOST: mariadb:3306
+      WORDPRESS_DB_NAME: wordpress
+      WORDPRESS_DB_USER: wordpress
+      WORDPRESS_DB_PASSWORD: local-wordpress-only
+      WORDPRESS_REDIS_HOST: redis
+      WORDPRESS_REDIS_PORT: "6379"
+      WORDPRESS_REDIS_PASSWORD: local-redis-only
+      WORDPRESS_REDIS_PREFIX: icool-local
+      WORDPRESS_HOME: http://localhost:${WORDPRESS_PORT:-8080}
+      WORDPRESS_SITEURL: http://localhost:${WORDPRESS_PORT:-8080}
+      WORDPRESS_FORCE_SSL_ADMIN: "0"
+      WORDPRESS_AUTO_UPDATE_CORE: minor
+      PHP_FPM_PM: "${PHP_FPM_PM:-dynamic}"
+      PHP_FPM_MAX_CHILDREN: "${PHP_FPM_MAX_CHILDREN:-12}"
+      PHP_FPM_START_SERVERS: "${PHP_FPM_START_SERVERS:-4}"
+      PHP_FPM_MIN_SPARE_SERVERS: "${PHP_FPM_MIN_SPARE_SERVERS:-3}"
+      PHP_FPM_MAX_SPARE_SERVERS: "${PHP_FPM_MAX_SPARE_SERVERS:-6}"
+      PHP_FPM_MAX_REQUESTS: "${PHP_FPM_MAX_REQUESTS:-500}"
+      PHP_FPM_REQUEST_TERMINATE_TIMEOUT: "${PHP_FPM_REQUEST_TERMINATE_TIMEOUT:-120s}"
+      PHP_FPM_SLOWLOG_TIMEOUT: "${PHP_FPM_SLOWLOG_TIMEOUT:-3s}"
+      PHP_OPCACHE_ENABLE: "${PHP_OPCACHE_ENABLE:-1}"
+      PHP_OPCACHE_MEMORY_CONSUMPTION: "${PHP_OPCACHE_MEMORY_CONSUMPTION:-192}"
+      PHP_OPCACHE_INTERNED_STRINGS_BUFFER: "${PHP_OPCACHE_INTERNED_STRINGS_BUFFER:-16}"
+      PHP_OPCACHE_MAX_ACCELERATED_FILES: "${PHP_OPCACHE_MAX_ACCELERATED_FILES:-20000}"
+      PHP_OPCACHE_VALIDATE_TIMESTAMPS: "${PHP_OPCACHE_VALIDATE_TIMESTAMPS:-1}"
+      PHP_OPCACHE_REVALIDATE_FREQ: "${PHP_OPCACHE_REVALIDATE_FREQ:-2}"
+      ICOOL_WP_CONFIG_WRITABLE: "${ICOOL_WP_CONFIG_WRITABLE:-0}"
+      WORDPRESS_AUTH_KEY: local-auth-key-not-for-production
+      WORDPRESS_SECURE_AUTH_KEY: local-secure-auth-key-not-for-production
+      WORDPRESS_LOGGED_IN_KEY: local-logged-in-key-not-for-production
+      WORDPRESS_NONCE_KEY: local-nonce-key-not-for-production
+      WORDPRESS_AUTH_SALT: local-auth-salt-not-for-production
+      WORDPRESS_SECURE_AUTH_SALT: local-secure-auth-salt-not-for-production
+      WORDPRESS_LOGGED_IN_SALT: local-logged-in-salt-not-for-production
+      WORDPRESS_NONCE_SALT: local-nonce-salt-not-for-production
+      WP_ENVIRONMENT_TYPE: local
+    volumes:
+      - wp_core:/opt/icool/wordpress
+      - wp_content:/var/www/wp-content
+      - logs:/var/log/icool
+    depends_on:
+      mariadb:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    restart: unless-stopped
+
+  mariadb:
+    image: ${MARIADB_IMAGE:-mariadb:11.8.8@sha256:efb4959ef2c835cd735dbc388eb9ad6aab0c78dd64febcd51bc17481111890c4}
+    environment:
+      MARIADB_DATABASE: wordpress
+      MARIADB_USER: wordpress
+      MARIADB_PASSWORD: local-wordpress-only
+      MARIADB_ROOT_PASSWORD: local-root-only
+    command:
+      - --character-set-server=utf8mb4
+      - --collation-server=utf8mb4_unicode_ci
+      - --max-allowed-packet=256M
+    volumes:
+      - db_data:/var/lib/mysql
+    healthcheck:
+      test: ["CMD", "healthcheck.sh", "--connect", "--innodb_initialized"]
+      interval: 5s
+      timeout: 5s
+      retries: 20
+      start_period: 15s
+    restart: unless-stopped
+
+  redis:
+    image: ${REDIS_IMAGE:-redis:8.8.0@sha256:2838d5524559494f6f1cd66e97e76b200d64a633a8614200620755ed395daf32}
+    command: ["redis-server", "--appendonly", "yes", "--requirepass", "local-redis-only"]
+    volumes:
+      - redis_data:/data
+    healthcheck:
+      test: ["CMD-SHELL", "redis-cli -a local-redis-only ping 2>/dev/null | grep -q PONG"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+    restart: unless-stopped
+
+volumes:
+  wp_core:
+  wp_content:
+  logs:
+  db_data:
+  redis_data:

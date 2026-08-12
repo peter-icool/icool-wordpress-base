@@ -1,0 +1,95 @@
+server {
+    listen __PORT__ default_server;
+    listen [::]:__PORT__ default_server;
+    server_name _;
+
+    root /opt/icool/wordpress;
+    index index.php index.html;
+    client_max_body_size 550m;
+
+    add_header X-Content-Type-Options "nosniff" always;
+    add_header Referrer-Policy "strict-origin-when-cross-origin" always;
+    add_header X-Request-ID "$request_id" always;
+
+    location = /healthz {
+        access_log off;
+        default_type text/plain;
+        return 200 "ok\n";
+    }
+
+    location = /readyz {
+        access_log off;
+        include fastcgi_params;
+        fastcgi_param SCRIPT_FILENAME /usr/local/share/icool/ready.php;
+        fastcgi_param HTTP_X_REQUEST_ID $request_id;
+        fastcgi_pass 127.0.0.1:9000;
+    }
+
+    # PHP-FPM control endpoints are intentionally local-only. They are used by
+    # the container health check and must never become public observability APIs.
+    location = /fpm-ping {
+        access_log off;
+        allow 127.0.0.1;
+        allow ::1;
+        deny all;
+        include fastcgi_params;
+        fastcgi_param SCRIPT_FILENAME $fastcgi_script_name;
+        fastcgi_param HTTP_PROXY "";
+        fastcgi_pass 127.0.0.1:9000;
+    }
+
+    location = /fpm-status {
+        access_log off;
+        allow 127.0.0.1;
+        allow ::1;
+        deny all;
+        include fastcgi_params;
+        fastcgi_param SCRIPT_FILENAME $fastcgi_script_name;
+        fastcgi_param HTTP_PROXY "";
+        fastcgi_pass 127.0.0.1:9000;
+    }
+
+    location = /php-healthz {
+        access_log off;
+        allow 127.0.0.1;
+        allow ::1;
+        deny all;
+        include fastcgi_params;
+        fastcgi_param SCRIPT_FILENAME /usr/local/share/icool/php-health.php;
+        fastcgi_param HTTP_PROXY "";
+        fastcgi_pass 127.0.0.1:9000;
+    }
+
+    location / {
+        try_files $uri $uri/ /index.php?$args;
+    }
+
+    location ~* /wp-content/uploads/.*\.php$ {
+        deny all;
+    }
+
+    location ~ /\. {
+        deny all;
+    }
+
+    location ~* ^/(?:wp-config\.php|readme\.html|license\.txt)$ {
+        deny all;
+    }
+
+    location ~ \.php$ {
+        try_files $uri =404;
+        include fastcgi_params;
+        fastcgi_param SCRIPT_FILENAME $document_root$fastcgi_script_name;
+        fastcgi_param HTTP_PROXY "";
+        fastcgi_param HTTP_X_REQUEST_ID $request_id;
+        fastcgi_read_timeout 300s;
+        fastcgi_send_timeout 300s;
+        fastcgi_pass 127.0.0.1:9000;
+    }
+
+    location ~* \.(?:css|js|jpg|jpeg|gif|png|webp|ico|svg|woff2?)$ {
+        expires 7d;
+        access_log off;
+        try_files $uri /index.php?$args;
+    }
+}

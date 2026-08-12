@@ -1,0 +1,8 @@
+opcache.enable = __OPCACHE_ENABLE__
+opcache.enable_cli = __OPCACHE_ENABLE__
+opcache.memory_consumption = __OPCACHE_MEMORY_CONSUMPTION__
+opcache.interned_strings_buffer = __OPCACHE_INTERNED_STRINGS_BUFFER__
+opcache.max_accelerated_files = __OPCACHE_MAX_ACCELERATED_FILES__
+opcache.validate_timestamps = __OPCACHE_VALIDATE_TIMESTAMPS__
+opcache.revalidate_freq = __OPCACHE_REVALIDATE_FREQ__
+opcache.save_comments = 1

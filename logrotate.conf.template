@@ -1,0 +1,21 @@
+/var/log/icool/nginx/access.log /var/log/icool/nginx/error.log /var/log/icool/php/access.log /var/log/icool/php/error.log /var/log/icool/php/slow.log {
+    daily
+    rotate __RETENTION_DAYS__
+    maxage __RETENTION_DAYS__
+    missingok
+    notifempty
+    compress
+    delaycompress
+    dateext
+    dateformat -%Y%m%d-%H%M%S
+    create 0640 www-data www-data
+    sharedscripts
+    postrotate
+        if [ -s /run/nginx.pid ]; then
+            kill -USR1 "$(cat /run/nginx.pid)"
+        fi
+        if [ -s /run/php/php-fpm.pid ]; then
+            kill -USR1 "$(cat /run/php/php-fpm.pid)"
+        fi
+    endscript
+}
