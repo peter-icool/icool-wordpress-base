@@ -73,7 +73,7 @@ services:
       MARIADB_ROOT_PASSWORD: local-root-only
     command:
       - --character-set-server=utf8mb4
-      - --collation-server=utf8mb4_unicode_ci
+      - --collation-server=utf8mb4_unicode_520_ci
       - --max-allowed-packet=256M
     volumes:
       - db_data:/var/lib/mysql

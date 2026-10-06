@@ -9,13 +9,11 @@ ARG PLATFORM_VERSION="0.4.0"
 ARG PHP_LINE="8.3"
 ARG WP_CLI_VERSION="2.12.0"
 ARG PHPREDIS_VERSION="6.3.0"
-ARG SOURCE_URL="https://github.com/OWNER/icool-wordpress-base"
 
 LABEL org.opencontainers.image.title="iCool WordPress Base" \
       org.opencontainers.image.description="Nginx + PHP-FPM WordPress runtime for iCool Tech hosting" \
       org.opencontainers.image.version="${PLATFORM_VERSION}-php${PHP_LINE}" \
       org.opencontainers.image.vendor="iCool Tech" \
-      org.opencontainers.image.source="${SOURCE_URL}" \
       io.icool.wordpress.php-line="${PHP_LINE}"
 
 RUN set -eux; \
@@ -60,6 +58,8 @@ COPY VERSION /usr/local/share/icool/VERSION
 
 RUN set -eux; \
     rm -rf /etc/nginx/sites-enabled /etc/nginx/sites-available /var/www/html; \
+    sed -i 's/fastcgi_param[[:space:]]*HTTP_HOST[[:space:]]*\$host;/fastcgi_param HTTP_HOST \$icool_http_host;/' /etc/nginx/fastcgi_params; \
+    grep -q 'HTTP_HOST \$icool_http_host;' /etc/nginx/fastcgi_params; \
     mkdir -p /etc/nginx/templates; \
     sed 's/__PORT__/8080/g' /etc/nginx/templates/wordpress.conf.template > /etc/nginx/conf.d/default.conf; \
     mkdir -p /opt/icool/wordpress /var/www/wp-content \

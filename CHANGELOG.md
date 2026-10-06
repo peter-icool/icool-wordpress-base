@@ -2,6 +2,11 @@
 
 ## [Unreleased]
 
+- Publish future versions to the public replacement package with build provenance and Git identity disabled, retaining SBOMs and privacy regression checks.
+- Preserve validated request host ports while rejecting mismatched absolute-form Host authorities.
+- Document Zeabur service variables, independent 64-character keys, volumes and align MariaDB collation.
+
+
 ## [0.4.0] - 2026-08-12
 
 ### Added

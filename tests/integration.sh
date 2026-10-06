@@ -29,6 +29,15 @@ export COMPOSE_PROJECT_NAME="icool-wp-${php_line//./}-$$"
 export COMPOSE_PROGRESS="plain"
 
 compose=(docker compose -f "$base_dir/docker-compose.yml")
+network_override=""
+if [[ -n "${ICOOL_TEST_SUBNET:-}" ]]; then
+  [[ "$ICOOL_TEST_SUBNET" =~ ^[0-9.]+/[0-9]+$ ]] || { echo 'Invalid test subnet' >&2; exit 64; }
+  network_override="$(mktemp)"
+  printf 'networks:\n  default:\n    ipam:\n      config:\n        - subnet: %s\n' "$ICOOL_TEST_SUBNET" > "$network_override"
+  compose+=(-f "$network_override")
+fi
+
+
 
 cleanup() {
   if [[ -n "$port_probe_id" ]]; then
@@ -44,6 +53,7 @@ cleanup() {
     rm -rf "$concurrency_results"
   fi
   "${compose[@]}" down --volumes --remove-orphans >/dev/null 2>&1 || true
+  [[ -z "$network_override" ]] || rm -f "$network_override"
 }
 trap cleanup EXIT
 
@@ -212,7 +222,20 @@ wait_for_wordpress_health 'WordPress container'
   --admin_email="integration@example.invalid" \
   --skip-email
 
-curl -fsS "http://127.0.0.1:${WORDPRESS_PORT}/" >/dev/null
+homepage_status="$(curl -sS -o /dev/null -w '%{http_code}' "http://localhost:${WORDPRESS_PORT}/")"
+if [[ "$homepage_status" != "200" ]]; then
+  printf 'Expected homepage HTTP 200 without redirect, got %s\n' "$homepage_status" >&2
+  exit 1
+fi
+# Verify normalized host + port, including a hostile absolute-form mismatch.
+authority_probe="/opt/icool/wordpress/icool-authority-probe.php"
+"${compose[@]}" exec -T wordpress sh -ec 'cat > /opt/icool/wordpress/icool-authority-probe.php' <<'PHP'
+<?php echo $_SERVER["HTTP_HOST"];
+PHP
+[[ "$(curl -fsS "http://localhost:${WORDPRESS_PORT}/icool-authority-probe.php")" == "localhost:${WORDPRESS_PORT}" ]]
+[[ "$(curl -fsS -H 'Host: attacker.invalid:54321' --request-target 'http://effective.example.invalid/icool-authority-probe.php' "http://127.0.0.1:${WORDPRESS_PORT}/")" == 'effective.example.invalid' ]]
+[[ "$(curl -fsS -H 'Host: effective.example.invalid:54321' --request-target 'http://effective.example.invalid/icool-authority-probe.php' "http://127.0.0.1:${WORDPRESS_PORT}/")" == 'effective.example.invalid' ]]
+"${compose[@]}" exec -T wordpress rm -f "$authority_probe"
 curl -fsS "http://127.0.0.1:${WORDPRESS_PORT}/readyz" | grep -qx ready
 "${compose[@]}" exec -T wordpress curl -fsS http://127.0.0.1:8080/fpm-ping | grep -qx pong
 "${compose[@]}" exec -T wordpress curl -fsS http://127.0.0.1:8080/php-healthz | grep -qx php-ok
@@ -309,6 +332,9 @@ if [[ "$max_allowed_packet" != "268435456" ]]; then
   printf 'Expected MariaDB max_allowed_packet=268435456, got %s\n' "$max_allowed_packet" >&2
   exit 1
 fi
+database_defaults="$("${compose[@]}" exec -T mariadb sh -ec 'mariadb -uroot -p"$MARIADB_ROOT_PASSWORD" --batch --skip-column-names -e "SELECT @@GLOBAL.character_set_server, @@GLOBAL.collation_server" 2>/dev/null')"
+[[ "$database_defaults" == $'utf8mb4\tutf8mb4_unicode_520_ci' ]]
+
 "${compose[@]}" exec -T wordpress php -r '
 $redis = new Redis();
 $redis->connect((string) getenv("WORDPRESS_REDIS_HOST"), (int) getenv("WORDPRESS_REDIS_PORT"), 2);

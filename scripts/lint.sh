@@ -13,6 +13,8 @@ while IFS= read -r php_file; do
 done < <(rg --files -g '*.php' | sort)
 
 docker compose -f docker-compose.yml config --quiet
+ruby scripts/validate-publication-privacy.rb
+ruby scripts/test-publication-privacy.rb
 git diff --check
 
 printf 'Lint checks passed\n'
