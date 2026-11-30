@@ -38,7 +38,6 @@ if [[ -n "${ICOOL_TEST_SUBNET:-}" ]]; then
 fi
 
 
-
 cleanup() {
   if [[ -n "$port_probe_id" ]]; then
     docker rm -f "$port_probe_id" >/dev/null 2>&1 || true
@@ -248,6 +247,16 @@ for endpoint in fpm-ping fpm-status php-healthz; do
     -sS -o /dev/null -w '%{http_code}' "http://wordpress:8080/${endpoint}")"
   if [[ "$external_status" != "403" ]]; then
     printf 'Expected external /%s to return 403, got %s\n' "$endpoint" "$external_status" >&2
+    exit 1
+  fi
+done
+# Directory-slash redirects must stay relative so a TLS proxy never receives
+# the container's own scheme and port (e.g. http://host:8080/wp-admin/).
+for directory in wp-admin wp-content; do
+  slash_headers="$(curl -sS -D - -o /dev/null "http://127.0.0.1:${WORDPRESS_PORT}/${directory}" | tr -d '\r')"
+  if ! grep -qx 'HTTP/1.1 301 Moved Permanently' <<<"$slash_headers" \
+    || ! grep -qix "location: /${directory}/" <<<"$slash_headers"; then
+    printf 'Expected relative 301 Location: /%s/, got:\n%s\n' "$directory" "$slash_headers" >&2
     exit 1
   fi
 done

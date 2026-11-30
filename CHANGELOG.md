@@ -2,10 +2,14 @@
 
 ## [Unreleased]
 
-- Publish future versions to the public replacement package with build provenance and Git identity disabled, retaining SBOMs and privacy regression checks.
-- Preserve validated request host ports while rejecting mismatched absolute-form Host authorities.
-- Document Zeabur service variables, independent 64-character keys, volumes and align MariaDB collation.
+## [0.4.1] - 2026-11-20
 
+### Fixed
+
+- Set `absolute_redirect off` in the Nginx server block so directory-slash redirects (for example `/wp-admin` → `/wp-admin/`) use a relative `Location` instead of leaking the container's own `http` scheme and port `8080` behind a TLS proxy; add integration coverage for `/wp-admin` and `/wp-content`.
+- Preserve a validated Host port for PHP while retaining the normalized-host fallback for mismatched absolute-form requests; add homepage and authority regression coverage.
+- Publish future releases to `icool-wordpress-base-public`.
+- Remove the private source URL from image labels and disable publication of build provenance and GitHub build attestations; retain SBOMs and add a lint guard for publication privacy. Existing published artifacts are unchanged.
 
 ## [0.4.0] - 2026-08-12
 

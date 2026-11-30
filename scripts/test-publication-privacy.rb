@@ -1,31 +1,45 @@
 #!/usr/bin/env ruby
+# frozen_string_literal: true
+
 require 'yaml'
 require 'tmpdir'
 require 'open3'
 require 'fileutils'
-root=File.expand_path('..', __dir__)
-workflow=File.join(root,File.directory?(File.join(root,'base-image')) ? '.github/workflows/publish-base.yml' : '.github/workflows/publish.yml')
-dockerfile=File.join(root,File.directory?(File.join(root,'base-image')) ? 'base-image/Dockerfile' : 'Dockerfile')
-checks={
-  'provenance'=>->(w,d){w['jobs']['publish']['steps'].find{|s|s['uses'].to_s.start_with?('docker/build-push-action')}['with']['provenance']='mode=max'},
-  'SBOM'=>->(w,d){w['jobs']['publish']['steps'].find{|s|s['uses'].to_s.start_with?('docker/build-push-action')}['with']['sbom']=false},
-  'Git info'=>->(w,d){w['jobs']['publish']['steps'].find{|s|s['uses'].to_s.start_with?('docker/build-push-action')}['env']['BUILDX_GIT_INFO']='true'},
-  'source input'=>->(w,d){w['jobs']['publish']['steps'].find{|s|s['uses'].to_s.start_with?('docker/build-push-action')}['with']['build-args']+="\nSOURCE_URL=private-source"},
-  'attestation'=>->(w,d){w['jobs']['publish']['steps']<<{'uses'=>'actions/attest@v4'}},
-  'author label'=>->(w,d){d<<"\nLABEL org.opencontainers.image.authors=fixture\n"},
-  'old package'=>->(w,d){w['jobs']['publish']['steps'].each{|s|s['run']=s['run'].gsub('/icool-wordpress-base-public','/icool-wordpress-base') if s['run']}}
+
+root = File.expand_path('..', __dir__)
+runner = File.join(root, 'scripts/validate-publication-privacy.rb')
+ci = File.read(File.join(root, '.github/workflows/ci.yml'))
+dockerfile = File.read(File.join(root, 'Dockerfile'))
+checks = {
+  'publishing workflow' => ['must be removed', ->(dir, _) { File.write(File.join(dir, 'publish.yml'), ci) }],
+  'package write permission' => ['package write access', ->(_, job) { job['permissions'] = { 'packages' => 'write' } }],
+  'image push action' => ['must not push images', ->(_, job) { job['steps'] << { 'uses' => 'docker/build-push-action@v7', 'with' => { 'push' => true } } }],
+  'registry exporter' => ['must not push images', ->(_, job) { job['steps'] << { 'uses' => 'docker/build-push-action@v7', 'with' => { 'outputs' => 'type=registry' } } }],
+  'shell push' => ['must not push images', ->(_, job) { job['steps'] << { 'run' => 'docker image push fixture' } }],
+  'attestation' => ['must not create build attestations', ->(_, job) { job['steps'] << { 'uses' => 'actions/attest@v4' } }],
+  'author label' => ['must not embed source or author metadata', ->(dir, _) { File.write(File.join(dir, '../../Dockerfile'), dockerfile + "\nLABEL org.opencontainers.image.authors=fixture\n") }]
 }
+
 Dir.mktmpdir('icool-privacy-test') do |dir|
-  path=File.join(dir,'workflow.yml');df=File.join(dir,'Dockerfile')
-  runner=File.join(root,'scripts/validate-publication-privacy.rb')
-  FileUtils.cp(workflow,path);FileUtils.cp(dockerfile,df)
-  _,err,status=Open3.capture3('ruby',runner,path,df)
+  workflows = File.join(dir, '.github/workflows')
+  FileUtils.mkdir_p(workflows)
+  ci_path = File.join(workflows, 'ci.yml')
+  dockerfile_path = File.join(dir, 'Dockerfile')
+  File.write(ci_path, ci)
+  File.write(dockerfile_path, dockerfile)
+
+  _, err, status = Open3.capture3('ruby', runner, dir)
   abort "Positive privacy check failed: #{err}" unless status.success?
-  checks.each do |name,mutate|
-    w=YAML.safe_load(File.read(workflow),aliases:false);d=File.read(dockerfile);mutate.call(w,d)
-    File.write(path,YAML.dump(w));File.write(df,d)
-    _,_,status=Open3.capture3('ruby',runner,path,df)
-    abort "Privacy regression not rejected: #{name}" if status.success?
+
+  checks.each do |name, (message, mutate)|
+    workflow = YAML.safe_load(ci, aliases: false)
+    mutate.call(workflows, workflow.fetch('jobs').fetch('lint'))
+    File.write(ci_path, YAML.dump(workflow))
+    _, err, status = Open3.capture3('ruby', runner, dir)
+    abort "Privacy regression not rejected: #{name}" if status.success? || !err.include?(message)
+    File.write(dockerfile_path, dockerfile)
+    FileUtils.rm_f(File.join(workflows, 'publish.yml'))
   end
 end
+
 puts "Privacy regression checks passed (positive + #{checks.size} rejection cases)"

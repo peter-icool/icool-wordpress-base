@@ -7,6 +7,10 @@ server {
     index index.php index.html;
     client_max_body_size 550m;
 
+    # Behind a TLS proxy nginx only knows its own http scheme and container port.
+    # Keep directory-slash redirects relative so they never leak e.g. :8080.
+    absolute_redirect off;
+
     add_header X-Content-Type-Options "nosniff" always;
     add_header Referrer-Policy "strict-origin-when-cross-origin" always;
     add_header X-Request-ID "$request_id" always;
