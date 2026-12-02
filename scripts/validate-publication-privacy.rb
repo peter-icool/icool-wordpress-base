@@ -2,6 +2,7 @@
 # frozen_string_literal: true
 
 require 'yaml'
+require_relative 'publication_content_scan'
 
 root = ARGV.fetch(0, File.expand_path('..', __dir__))
 
@@ -44,4 +45,13 @@ Dir.glob(File.join(root, '.github/workflows/*.{yml,yaml}')).sort.each do |path|
   end
 end
 
-puts 'Publication privacy checks passed'
+# Every text file in the repository is scanned for private identifiers; known
+# site domains come from the list named by ICOOL_SITE_DOMAINS_FILE.
+begin
+  problems = PublicationContentScan.findings(root)
+rescue ArgumentError => e
+  abort "Publication privacy: #{e.message}"
+end
+abort(['Publication privacy: repository content contains private identifiers', *problems].join("\n")) unless problems.empty?
+
+puts "Publication privacy checks passed (#{PublicationContentScan.files(root).size} files scanned; #{PublicationContentScan.site_domain_summary})"

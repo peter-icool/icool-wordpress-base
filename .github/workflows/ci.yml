@@ -22,7 +22,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        php-line: ['8.3', '8.4']
+        php-line: ['8.4']
     steps:
       - uses: actions/checkout@v6
       - uses: docker/setup-buildx-action@v4

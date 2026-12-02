@@ -61,3 +61,39 @@ if ($redisHost = icool_env('WORDPRESS_REDIS_HOST')) {
         }
     }
 }
+
+// Effective PHP-FPM request limit in whole seconds, written by the startup
+// script. The file is authoritative; the constant mirrors it for PHP code.
+$fpmRuntimeFile = '/run/icool/fpm-runtime.json';
+if (!defined('ICOOL_FPM_REQUEST_TERMINATE_TIMEOUT_SEC') && is_file($fpmRuntimeFile) && is_readable($fpmRuntimeFile)) {
+    $fpmRuntime = json_decode((string) file_get_contents($fpmRuntimeFile), true);
+    $fpmTerminateTimeout = is_array($fpmRuntime) ? ($fpmRuntime['request_terminate_timeout_sec'] ?? null) : null;
+    if (is_int($fpmTerminateTimeout) && $fpmTerminateTimeout >= 0) {
+        define('ICOOL_FPM_REQUEST_TERMINATE_TIMEOUT_SEC', $fpmTerminateTimeout);
+    }
+}
+
+// Optional WordPress Maintenance Hub agent settings. Nothing is defined unless
+// the site sets the variable; the image ships no value for any of them.
+if (($wpmhPrivateStorage = icool_env('WPMH_PRIVATE_STORAGE_DIR')) !== null) {
+    defined('WPMH_PRIVATE_STORAGE_DIR') || define('WPMH_PRIVATE_STORAGE_DIR', $wpmhPrivateStorage);
+}
+if (($wpmhAllowedHubIp = icool_env('WPMH_ALLOWED_HUB_IP')) !== null) {
+    defined('WPMH_ALLOWED_HUB_IP') || define('WPMH_ALLOWED_HUB_IP', $wpmhAllowedHubIp);
+}
+if (!defined('WPMH_AGENT_SECRET')) {
+    // A secret file takes precedence and is never mixed with the plain variable.
+    $wpmhSecretFile = icool_env('WPMH_AGENT_SECRET_FILE');
+    if ($wpmhSecretFile !== null) {
+        $wpmhSecret = (is_file($wpmhSecretFile) && is_readable($wpmhSecretFile))
+            ? trim((string) file_get_contents($wpmhSecretFile))
+            : '';
+        // An unusable file is reported once by startup.sh, not on every request.
+    } else {
+        $wpmhSecret = (string) icool_env('WPMH_AGENT_SECRET', '');
+    }
+    if ($wpmhSecret !== '') {
+        define('WPMH_AGENT_SECRET', $wpmhSecret);
+    }
+    unset($wpmhSecret, $wpmhSecretFile);
+}

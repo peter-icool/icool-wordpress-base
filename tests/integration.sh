@@ -1,11 +1,10 @@
 #!/usr/bin/env bash
 set -Eeuo pipefail
 
-php_line="${1:-8.3}"
+php_line="${1:-8.4}"
 case "$php_line" in
-  8.3) image_variable="WORDPRESS_IMAGE_PHP83" ;;
   8.4) image_variable="WORDPRESS_IMAGE_PHP84" ;;
-  *) printf 'Usage: %s {8.3|8.4}\n' "$0" >&2; exit 64 ;;
+  *) printf 'Usage: %s {8.4}\n' "$0" >&2; exit 64 ;;
 esac
 
 script_dir="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -20,7 +19,6 @@ export WORDPRESS_IMAGE="${!image_variable}"
 export PHP_LINE="$php_line"
 base_test_image="icool-wordpress-base:integration-${php_line//./}"
 port_probe_id=""
-zeabur_entrypoint_probe_id=""
 custom_config_probe_id=""
 concurrency_results=""
 export ICOOL_WORDPRESS_IMAGE="$base_test_image"
@@ -37,13 +35,9 @@ if [[ -n "${ICOOL_TEST_SUBNET:-}" ]]; then
   compose+=(-f "$network_override")
 fi
 
-
 cleanup() {
   if [[ -n "$port_probe_id" ]]; then
     docker rm -f "$port_probe_id" >/dev/null 2>&1 || true
-  fi
-  if [[ -n "$zeabur_entrypoint_probe_id" ]]; then
-    docker rm -f "$zeabur_entrypoint_probe_id" >/dev/null 2>&1 || true
   fi
   if [[ -n "$custom_config_probe_id" ]]; then
     docker rm -f "$custom_config_probe_id" >/dev/null 2>&1 || true
@@ -92,6 +86,7 @@ wait_for_container_http() {
 
 "${compose[@]}" build wordpress
 "$script_dir/smoke-image.sh" "$base_test_image"
+"$script_dir/site-data-layout.sh" "$base_test_image" "${ICOOL_LEGACY_IMAGE:-}"
 
 port_probe_id="$(docker run -d \
   -e PORT=18081 \
@@ -187,25 +182,6 @@ if ! grep -Fq 'PHP_OPCACHE_MEMORY_CONSUMPTION must be a positive integer' <<<"$i
   printf 'Invalid OPcache setting was not rejected clearly\n%s\n' "$invalid_opcache_output" >&2
   exit 1
 fi
-
-zeabur_entrypoint_probe_id="$(docker run -d \
-  -e PORT=18082 \
-  -e WORDPRESS_DB_HOST=127.0.0.1:3306 \
-  -e WORDPRESS_DB_NAME=wordpress \
-  -e WORDPRESS_DB_USER=wordpress \
-  -e WORDPRESS_DB_PASSWORD=zeabur-entrypoint-probe \
-  --entrypoint /usr/local/bin/docker-entrypoint.sh \
-  "$base_test_image" \
-  apache2-foreground)"
-wait_for_container_http "$zeabur_entrypoint_probe_id" http://127.0.0.1:18082/healthz 'Zeabur compatibility entrypoint probe'
-docker exec "$zeabur_entrypoint_probe_id" \
-  curl -fsS http://127.0.0.1:18082/healthz >/dev/null
-zeabur_entrypoint_logs="$(docker logs "$zeabur_entrypoint_probe_id" 2>&1)"
-grep -Fq \
-  '[icool-entrypoint] translating Zeabur Apache compatibility command to icool-startup' \
-  <<<"$zeabur_entrypoint_logs"
-docker rm -f "$zeabur_entrypoint_probe_id" >/dev/null
-zeabur_entrypoint_probe_id=""
 
 export ICOOL_WORDPRESS_IMAGE="$base_test_image"
 "${compose[@]}" up -d
@@ -424,22 +400,66 @@ done
   "grep -Fq '$php_log_marker' /var/log/icool/php/error.log-*"
 "${compose[@]}" exec -T wordpress rm -f "$php_log_probe"
 
-"${compose[@]}" exec -T wordpress sh -ec 'printf "<?php echo 1;" > /var/www/wp-content/uploads/icool-blocked.php'
+"${compose[@]}" exec -T wordpress sh -ec 'printf "<?php echo 1;" > /var/www/site-data/wp-content/uploads/icool-blocked.php'
 upload_status="$(curl -sS -o /dev/null -w '%{http_code}' "http://127.0.0.1:${WORDPRESS_PORT}/wp-content/uploads/icool-blocked.php")"
 if [[ "$upload_status" != "403" ]]; then
   printf 'Expected uploads PHP probe to return 403, got %s\n' "$upload_status" >&2
   exit 1
 fi
 
+# The private storage directory sits outside the web root and must never be served.
+"${compose[@]}" exec -T wordpress sh -ec \
+  'install -m 0644 -o www-data -g www-data /dev/null /var/www/site-data/wpmh-private/icool-web-probe.txt
+   echo private-storage-probe > /var/www/site-data/wpmh-private/icool-web-probe.txt'
+for private_path in /wpmh-private/icool-web-probe.txt /wp-content/../wpmh-private/icool-web-probe.txt \
+  /wp-content/%2e%2e/wpmh-private/icool-web-probe.txt /site-data/wpmh-private/icool-web-probe.txt; do
+  # A transport failure aborts the script here instead of counting as "not served".
+  private_response="$(curl -sS --path-as-is -w '\nstatus=%{http_code}\n' "http://127.0.0.1:${WORDPRESS_PORT}${private_path}")"
+  if grep -Fq private-storage-probe <<<"$private_response" || ! grep -Eq '^status=[1-5][0-9][0-9]$' <<<"$private_response"; then
+    printf 'Private storage is reachable over HTTP at %s\n' "$private_path" >&2
+    exit 1
+  fi
+done
+"${compose[@]}" exec -T wordpress rm -f /var/www/site-data/wpmh-private/icool-web-probe.txt
+
+# Maintenance-agent endpoints must reach PHP: WordPress, not nginx, answers them.
+# Without the agent installed WordPress answers "no route"; with plain
+# permalinks the pretty URL is a WordPress 404 that still carries the REST
+# discovery header. Either one proves the POST was handed to WordPress.
+agent_route_response="$(curl -sS -i -X POST -H 'Content-Type: application/json' -H 'X-WPMH-Probe: 1' -d '{}' \
+  "http://localhost:${WORDPRESS_PORT}/?rest_route=/wpmh/v1/action")"
+grep -Fq rest_no_route <<<"$agent_route_response" || {
+  printf '%s\n' "$agent_route_response" | head -n 20 >&2
+  printf 'POST to the agent REST route did not reach WordPress\n' >&2
+  exit 1
+}
+agent_pretty_response="$(curl -sS -i -X POST -H 'Content-Type: application/json' -H 'X-WPMH-Probe: 1' -d '{}' \
+  "http://localhost:${WORDPRESS_PORT}/wp-json/wpmh/v1/action")"
+grep -Eq 'rest_no_route|api\.w\.org' <<<"$agent_pretty_response" || {
+  printf '%s\n' "$agent_pretty_response" | head -n 20 >&2
+  printf 'POST to the agent REST URL did not reach WordPress\n' >&2
+  exit 1
+}
+# The rescue entry point is a POST to the front page; the REST discovery header
+# is produced by WordPress, so its presence shows PHP handled the request.
+rescue_response="$(curl -sS -i -X POST "http://localhost:${WORDPRESS_PORT}/?wpmh_rescue=1")"
+grep -Eq 'api\.w\.org' <<<"$rescue_response" || {
+  printf '%s\n' "$rescue_response" | head -n 20 >&2
+  printf 'POST to the rescue entry point did not reach WordPress\n' >&2
+  exit 1
+}
+"${compose[@]}" exec -T wordpress wp eval --allow-root \
+  'exit(ICOOL_FPM_REQUEST_TERMINATE_TIMEOUT_SEC === 120 ? 0 : 1);'
+
 core_config_checksum="$("${compose[@]}" exec -T wordpress sha256sum /usr/local/share/icool/wp-config.php | awk '{print $1}')"
 "${compose[@]}" exec -T --user www-data wordpress sh -ec \
   'echo core-persistent > /opt/icool/wordpress/icool-core-persistence-check.txt'
 "${compose[@]}" exec -T wordpress sh -ec \
-  'echo content-persistent > /var/www/wp-content/uploads/icool-persistence-check.txt'
+  'echo content-persistent > /var/www/site-data/wp-content/uploads/icool-persistence-check.txt'
 "${compose[@]}" up -d --force-recreate wordpress
 wait_for_wordpress_health 'Recreated WordPress container'
 "${compose[@]}" exec -T wordpress grep -qx core-persistent /opt/icool/wordpress/icool-core-persistence-check.txt
-"${compose[@]}" exec -T wordpress grep -qx content-persistent /var/www/wp-content/uploads/icool-persistence-check.txt
+"${compose[@]}" exec -T wordpress grep -qx content-persistent /var/www/site-data/wp-content/uploads/icool-persistence-check.txt
 recreated_config_checksum="$("${compose[@]}" exec -T wordpress sha256sum /opt/icool/wordpress/wp-config.php | awk '{print $1}')"
 test "$recreated_config_checksum" = "$core_config_checksum"
 "${compose[@]}" exec -T wordpress sh -ec \

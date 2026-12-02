@@ -39,7 +39,10 @@ docker run --rm --entrypoint sh "$image" -ec '
   test ! -e /usr/local/share/icool-wordpress-core-seed/wp-config-docker.php
   test -f /opt/icool/wordpress/.icool-core-volume-v1
   test -L /opt/icool/wordpress/wp-content
-  test "$(readlink /opt/icool/wordpress/wp-content)" = /var/www/wp-content
+  test "$(readlink /opt/icool/wordpress/wp-content)" = /var/www/site-data/wp-content
+  test "$(stat -c "%a %U:%G" /var/www/site-data/wpmh-private)" = "700 www-data:www-data"
+  test -d /run/icool
+  command -v findmnt >/dev/null
   test ! -e /usr/local/share/icool-wp-content-seed/plugins/elementor-pro
   test ! -e /usr/local/share/icool-wp-content-seed/plugins/admin-site-enhancements-pro
   command -v logrotate >/dev/null
@@ -68,7 +71,11 @@ docker run --rm --entrypoint sh "$image" -ec '
 
 declared_volumes="$(docker inspect --format '{{json .Config.Volumes}}' "$image")"
 grep -Fq '"/opt/icool/wordpress"' <<<"$declared_volumes"
-grep -Fq '"/var/www/wp-content"' <<<"$declared_volumes"
+grep -Fq '"/var/www/site-data"' <<<"$declared_volumes"
+if grep -Fq '"/var/www/wp-content"' <<<"$declared_volumes"; then
+  printf 'The retired /var/www/wp-content volume is still declared\n' >&2
+  exit 1
+fi
 grep -Fq '"/var/log/icool"' <<<"$declared_volumes"
 
 entrypoint="$(docker inspect --format '{{json .Config.Entrypoint}}' "$image")"
@@ -78,8 +85,7 @@ test "$command" = '["/usr/local/bin/icool-startup"]'
 
 docker run --rm --entrypoint sh "$image" -ec '
   test -x /usr/local/bin/docker-entrypoint.sh
-  test "$(readlink /usr/local/bin/apache2-foreground)" = /usr/local/bin/docker-entrypoint.sh
-  grep -Fq "translating Zeabur Apache compatibility command" /usr/local/bin/docker-entrypoint.sh
+  test ! -e /usr/local/bin/apache2-foreground
 '
 
 docker run --rm \

@@ -7,10 +7,10 @@ services:
       context: .
       dockerfile: Dockerfile
       args:
-        WORDPRESS_IMAGE: ${WORDPRESS_IMAGE:-wordpress:7.0.2-php8.3-fpm@sha256:156fcc1c663bbbcd16a123f041f01424aa2ccde8361f55a3871e31c49d3b80d5}
+        WORDPRESS_IMAGE: ${WORDPRESS_IMAGE:-wordpress:7.0.2-php8.4-fpm@sha256:6def9af4a6410acad0fd9dd0dfbb41f28f399b2f940ede390eb960ccc8febdc3}
         COMPOSER_IMAGE: ${COMPOSER_IMAGE:-composer:2.10.2@sha256:5946476338742b200bb9ff88f8be56275ddae4b3949c72305cb0dbf10cfcb760}
-        PLATFORM_VERSION: ${PLATFORM_VERSION:-0.4.1}
-        PHP_LINE: ${PHP_LINE:-8.3}
+        PLATFORM_VERSION: ${PLATFORM_VERSION:-0.5.1}
+        PHP_LINE: ${PHP_LINE:-8.4}
         WP_CLI_VERSION: ${WP_CLI_VERSION:-2.12.0}
         PHPREDIS_VERSION: ${PHPREDIS_VERSION:-6.3.0}
     ports:
@@ -55,8 +55,12 @@ services:
       WP_ENVIRONMENT_TYPE: local
     volumes:
       - wp_core:/opt/icool/wordpress
-      - wp_content:/var/www/wp-content
+      - site_data:/var/www/site-data
       - logs:/var/log/icool
+    # The upstream image declares /var/www/html as a volume. Nothing here uses it;
+    # a read-only tmpfs keeps Docker from creating an anonymous volume for it.
+    tmpfs:
+      - /var/www/html:ro,size=1m
     depends_on:
       mariadb:
         condition: service_healthy
@@ -99,7 +103,7 @@ services:
 
 volumes:
   wp_core:
-  wp_content:
+  site_data:
   logs:
   db_data:
   redis_data:

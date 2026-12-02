@@ -1,7 +1,14 @@
 #!/usr/bin/env bash
 set -Eeuo pipefail
 
-readonly CONTENT_DIR="/var/www/wp-content"
+readonly SITE_DATA_DIR="/var/www/site-data"
+readonly CONTENT_DIR="${SITE_DATA_DIR}/wp-content"
+readonly PRIVATE_DIR="${SITE_DATA_DIR}/wpmh-private"
+# Content mount point used by Base Image 0.4.x and earlier. Kept only to
+# recognise and migrate the Core symlink of an upgraded site.
+readonly LEGACY_CONTENT_DIR="/var/www/wp-content"
+readonly RUNTIME_DIR="/run/icool"
+readonly FPM_RUNTIME_FILE="${RUNTIME_DIR}/fpm-runtime.json"
 readonly SEED_DIR="/usr/local/share/icool-wp-content-seed"
 readonly CORE_DIR="/opt/icool/wordpress"
 readonly CORE_SEED_DIR="/usr/local/share/icool-wordpress-core-seed"
@@ -68,6 +75,46 @@ require_duration_value() {
     printf '[icool-startup] ERROR: %s must be 0 or a positive duration such as 120s\n' "$name" >&2
     exit 64
   fi
+}
+
+# PHP-FPM reads a bare number as seconds; the suffixes are s, m, h and d.
+duration_to_seconds() {
+  local name="$1"
+  local value="$2"
+  local number="${value%[smhd]}"
+  local unit="${value#"$number"}"
+  if (( ${#number} > 9 )); then
+    printf '[icool-startup] ERROR: %s is too large\n' "$name" >&2
+    exit 64
+  fi
+  local seconds
+  case "$unit" in
+    m) seconds="$(( number * 60 ))" ;;
+    h) seconds="$(( number * 3600 ))" ;;
+    d) seconds="$(( number * 86400 ))" ;;
+    *) seconds="$number" ;;
+  esac
+  # PHP-FPM keeps the limit as a signed 32-bit number of seconds; a larger
+  # value wraps around there while this script would publish the unwrapped one.
+  if (( seconds > 2147483647 )); then
+    printf '[icool-startup] ERROR: %s is too large\n' "$name" >&2
+    exit 64
+  fi
+  printf '%s\n' "$seconds"
+}
+
+# Publishes the effective PHP-FPM limits for PHP code. The default is applied
+# inside this script and durations accept unit suffixes, so getenv() alone
+# cannot tell a site what limit is really in force.
+write_fpm_runtime_file() {
+  local terminate_timeout_seconds="$1"
+  local temporary_file
+  install -d -m 0755 -o root -g root "$RUNTIME_DIR"
+  temporary_file="$(mktemp "${RUNTIME_DIR}/.fpm-runtime.XXXXXX")"
+  printf '{"request_terminate_timeout_sec":%s}\n' "$terminate_timeout_seconds" > "$temporary_file"
+  chown root:root "$temporary_file"
+  chmod 0644 "$temporary_file"
+  mv -f "$temporary_file" "$FPM_RUNTIME_FILE"
 }
 
 resolve_runtime_value() {
@@ -141,7 +188,7 @@ render_nginx_config() {
 
 render_fpm_config() {
   local pm max_children start_servers min_spare_servers max_spare_servers max_requests
-  local terminate_timeout slowlog_timeout
+  local terminate_timeout slowlog_timeout terminate_timeout_seconds
   pm="$(resolve_runtime_value PHP_FPM_PM '' dynamic)"
   max_children="$(resolve_runtime_value PHP_FPM_MAX_CHILDREN ICOOL_FPM_MAX_CHILDREN 12)"
   start_servers="$(resolve_runtime_value PHP_FPM_START_SERVERS ICOOL_FPM_START_SERVERS 4)"
@@ -162,6 +209,7 @@ render_fpm_config() {
   require_positive_value PHP_FPM_MAX_REQUESTS "$max_requests"
   require_duration_value PHP_FPM_REQUEST_TERMINATE_TIMEOUT "$terminate_timeout"
   require_duration_value PHP_FPM_SLOWLOG_TIMEOUT "$slowlog_timeout"
+  terminate_timeout_seconds="$(duration_to_seconds PHP_FPM_REQUEST_TERMINATE_TIMEOUT "$terminate_timeout")"
 
   if (( start_servers > max_children )); then
     printf '[icool-startup] ERROR: PHP_FPM_START_SERVERS must not exceed PHP_FPM_MAX_CHILDREN\n' >&2
@@ -191,6 +239,7 @@ render_fpm_config() {
     -e "s/__SLOWLOG_TIMEOUT__/${slowlog_timeout}/g" \
     -e "s|__SLOWLOG_PATH__|${PHP_SLOW_LOG}|g" \
     "$FPM_TEMPLATE" > "$FPM_CONFIG"
+  write_fpm_runtime_file "$terminate_timeout_seconds"
 
   if [[ "$slowlog_timeout" == "0" ]]; then
     log "php-fpm pm=${pm} max_children=${max_children} start_servers=${start_servers} min_spare=${min_spare_servers} max_spare=${max_spare_servers} max_requests=${max_requests} terminate_timeout=${terminate_timeout} slowlog=disabled"
@@ -224,6 +273,89 @@ render_opcache_config() {
   log "opcache enabled=${enable} memory=${memory}M interned_strings=${interned}M max_files=${files} validate_timestamps=${validate} revalidate_freq=${revalidate}"
 }
 
+# Checked before anything is written: a symlink here would redirect the
+# content seed, or the web-visible wp-content path, into another directory.
+require_site_data_directories() {
+  local directory
+  for directory in "$CONTENT_DIR" "$PRIVATE_DIR"; do
+    if [[ -L "$directory" || ( -e "$directory" && ! -d "$directory" ) ]]; then
+      printf '[icool-startup] ERROR: %s must be a directory\n' "$directory" >&2
+      exit 65
+    fi
+  done
+}
+
+# A site upgraded from Base Image 0.4.x keeps its Core volume, whose
+# wp-content symlink still points at the old mount point. If the content
+# directory is empty at that moment the site data was not moved into the new
+# volume, and seeding it would start the site with a blank wp-content.
+guard_legacy_content_layout() {
+  if [[ -L "$CORE_DIR/wp-content" &&
+        "$(readlink "$CORE_DIR/wp-content")" == "$LEGACY_CONTENT_DIR" ]]; then
+    if [[ ! -d "$CONTENT_DIR" ||
+          -z "$(find "$CONTENT_DIR" -mindepth 1 -maxdepth 1 -print -quit)" ]]; then
+      printf '[icool-startup] ERROR: the Core volume comes from a site that stored wp-content at %s, but %s is empty\n' \
+        "$LEGACY_CONTENT_DIR" "$CONTENT_DIR" >&2
+      printf '[icool-startup] ERROR: move the existing wp-content into the wp-content directory of the volume mounted at %s before starting this image\n' \
+        "$SITE_DATA_DIR" >&2
+      exit 65
+    fi
+  fi
+}
+
+# wp-content and the private storage directory must be siblings on one mount:
+# moving a directory between them has to be a rename, never a copy.
+# Reported once here; the platform configuration then leaves the constant
+# undefined without logging on every request. The site still starts.
+check_agent_secret_file() {
+  local secret_file="${WPMH_AGENT_SECRET_FILE:-}"
+  [[ -n "$secret_file" ]] || return 0
+  # The same test the platform configuration applies, run as the PHP user, so
+  # this report always matches whether the constant ends up defined.
+  # shellcheck disable=SC2016
+  if ! setpriv --reuid=www-data --regid=www-data --clear-groups php -r \
+    '$f = $argv[1]; exit(is_file($f) && is_readable($f) && trim((string) file_get_contents($f)) !== "" ? 0 : 1);' \
+    -- "$secret_file" >/dev/null 2>&1; then
+    printf '[icool-startup] ERROR: WPMH_AGENT_SECRET_FILE is set but the file is missing, empty or not readable by www-data; WPMH_AGENT_SECRET will not be defined\n' >&2
+  fi
+}
+
+prepare_private_storage() {
+  local content_mount private_mount plugins_mount mount_targets
+  mkdir -p "$PRIVATE_DIR"
+  # Only the directory itself: files inside keep the 0600 mode their owner set.
+  chown www-data:www-data "$PRIVATE_DIR"
+  chmod 0700 "$PRIVATE_DIR"
+
+  content_mount="$(findmnt -no TARGET -T "$CONTENT_DIR" || true)"
+  private_mount="$(findmnt -no TARGET -T "$PRIVATE_DIR" || true)"
+  plugins_mount="$(findmnt -no TARGET -T "$CONTENT_DIR/plugins" || true)"
+  if [[ -z "$content_mount" || "$content_mount" != "$private_mount" || "$plugins_mount" != "$private_mount" ]]; then
+    printf '[icool-startup] ERROR: %s and %s must be on the same mount; mount one volume at %s\n' \
+      "$CONTENT_DIR" "$PRIVATE_DIR" "$SITE_DATA_DIR" >&2
+    exit 65
+  fi
+  # Without a volume the directories sit on the container filesystem, where
+  # they pass the comparison above and are lost when the container is replaced.
+  if [[ "$content_mount" != "$SITE_DATA_DIR" ]]; then
+    printf '[icool-startup] ERROR: no volume is mounted at %s; site data would not persist\n' "$SITE_DATA_DIR" >&2
+    exit 65
+  fi
+  # A plugin directory mounted on its own could not be renamed into the
+  # private storage directory either.
+  # The list is read in full first; searching it inside a pipeline would let an
+  # early match end the pipeline with a failure status and skip the refusal.
+  if ! mount_targets="$(findmnt -rno TARGET)"; then
+    printf '[icool-startup] ERROR: cannot list the mounted filesystems\n' >&2
+    exit 65
+  fi
+  if grep -q "^${CONTENT_DIR}/plugins/" <<<"$mount_targets"; then
+    printf '[icool-startup] ERROR: nothing may be mounted below %s; it must be on the same mount as %s\n' \
+      "$CONTENT_DIR/plugins" "$PRIVATE_DIR" >&2
+    exit 65
+  fi
+}
+
 prepare_content() {
   mkdir -p "$CONTENT_DIR"
 
@@ -232,7 +364,7 @@ prepare_content() {
     cp -a "$SEED_DIR"/. "$CONTENT_DIR"/
   fi
 
-  mkdir -p "$CONTENT_DIR/uploads" "$CONTENT_DIR/upgrade" "$CONTENT_DIR/languages" "$CONTENT_DIR/mu-plugins"
+  mkdir -p "$CONTENT_DIR/uploads" "$CONTENT_DIR/upgrade" "$CONTENT_DIR/languages" "$CONTENT_DIR/mu-plugins" "$CONTENT_DIR/plugins"
 
   if [[ ! -e "$CONTENT_DIR/.icool-permissions-v1" || "${ICOOL_FIX_CONTENT_PERMISSIONS}" == "1" ]]; then
     log 'applying wp-content ownership'
@@ -254,7 +386,15 @@ prepare_core() {
   fi
 
   if [[ -L "$CORE_DIR/wp-content" ]]; then
-    if [[ "$(readlink "$CORE_DIR/wp-content")" != "$CONTENT_DIR" ]]; then
+    local content_link_target
+    content_link_target="$(readlink "$CORE_DIR/wp-content")"
+    if [[ "$content_link_target" == "$LEGACY_CONTENT_DIR" ]]; then
+      # guard_legacy_content_layout already proved the new directory holds data.
+      ln -sfn "$CONTENT_DIR" "$CORE_DIR/.wp-content.icool-migrate"
+      mv -fT "$CORE_DIR/.wp-content.icool-migrate" "$CORE_DIR/wp-content"
+      chown -h www-data:www-data "$CORE_DIR/wp-content"
+      log "migrated Core wp-content symlink from ${LEGACY_CONTENT_DIR} to ${CONTENT_DIR}"
+    elif [[ "$content_link_target" != "$CONTENT_DIR" ]]; then
       printf '[icool-startup] ERROR: Core wp-content symlink has an unexpected target\n' >&2
       exit 65
     fi
@@ -318,7 +458,11 @@ prepare_logs
 render_nginx_config
 render_fpm_config
 render_opcache_config
+require_site_data_directories
+guard_legacy_content_layout
 prepare_content
+prepare_private_storage
+check_agent_secret_file
 prepare_core
 run_entrypoint_hooks
 

@@ -64,7 +64,7 @@ if (readyFlag('ICOOL_READY_CHECK_CORE', true)) {
 }
 
 if (readyFlag('ICOOL_READY_CHECK_CONTENT', true)) {
-    $contentDirectory = '/var/www/wp-content';
+    $contentDirectory = '/var/www/site-data/wp-content';
     if (!is_dir($contentDirectory) || !is_writable($contentDirectory)) {
         notReady('wp-content');
     }
