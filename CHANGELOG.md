@@ -2,6 +2,14 @@
 
 ## [Unreleased]
 
+## [0.6.0] - 2026-12-02
+
+### Changed
+
+- Build on `wordpress:7.1.5-php8.4-fpm` (PHP 8.4.28) instead of `wordpress:7.0.2-php8.4-fpm` (0.5.1 shipped PHP 8.4.23). The upstream 7.0 line has not been rebuilt since 2026-08-13; the 7.1.5 tag was rebuilt on 2026-11-29.
+- An empty Core volume is now seeded with WordPress 7.1.5. A Core volume that already holds WordPress is never overwritten, so existing sites keep their Core version and only receive the new PHP build; the installed Debian packages are the same as in 0.5.1.
+- The build still installs pending Debian security updates (`apt-get upgrade`), because upstream tags are rebuilt only occasionally.
+
 ## [0.5.1] - 2026-12-01
 
 ### Security

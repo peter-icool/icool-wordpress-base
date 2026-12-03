@@ -1,11 +1,11 @@
 ARG COMPOSER_IMAGE="composer:2.10.2@sha256:5946476338742b200bb9ff88f8be56275ddae4b3949c72305cb0dbf10cfcb760"
-ARG WORDPRESS_IMAGE="wordpress:7.0.2-php8.4-fpm@sha256:6def9af4a6410acad0fd9dd0dfbb41f28f399b2f940ede390eb960ccc8febdc3"
+ARG WORDPRESS_IMAGE="wordpress:7.1.5-php8.4-fpm@sha256:d2b9f1bb7d3cba936a4512f5ce239aa2f64a522314a9875b03171c9a04cfae6f"
 
 FROM ${COMPOSER_IMAGE} AS composer
 
 FROM ${WORDPRESS_IMAGE}
 
-ARG PLATFORM_VERSION="0.5.1"
+ARG PLATFORM_VERSION="0.6.0"
 ARG PHP_LINE="8.4"
 ARG WP_CLI_VERSION="2.12.0"
 ARG PHPREDIS_VERSION="6.3.0"
@@ -18,7 +18,7 @@ LABEL org.opencontainers.image.title="iCool WordPress Base" \
 
 RUN set -eux; \
     apt-get update; \
-    # The upstream tag is no longer rebuilt, so apply Debian security updates here.
+    # Upstream tags are rebuilt only occasionally, so apply pending Debian security updates here.
     apt-get upgrade -y --no-install-recommends; \
     apt-get install -y --no-install-recommends \
         ca-certificates \
