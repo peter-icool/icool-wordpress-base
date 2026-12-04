@@ -372,6 +372,29 @@ prepare_content() {
     touch "$CONTENT_DIR/.icool-permissions-v1"
     chown www-data:www-data "$CONTENT_DIR/.icool-permissions-v1"
   fi
+
+  repair_content_directory_ownership
+}
+
+# WordPress creates folders such as uploads/2026/12 while it runs. A process
+# running as root, for example WP-CLI started with --allow-root, can leave such
+# a folder owned by root, and every later upload into it fails. The full repair
+# above runs only once, so on every start hand back the folders that commonly
+# break: the top level of wp-content and the year and month folders of uploads.
+# Only these levels are checked, so the cost does not grow with the number of
+# uploaded files. Files and symlinks are left alone.
+repair_content_directory_ownership() {
+  local -a directories=()
+  local directory
+  while IFS= read -r -d '' directory; do
+    directories+=("$directory")
+  done < <(
+    find "$CONTENT_DIR" -mindepth 1 -maxdepth 1 -type d \( ! -user www-data -o ! -group www-data \) -print0
+    find "$CONTENT_DIR/uploads" -mindepth 1 -maxdepth 2 -type d \( ! -user www-data -o ! -group www-data \) -print0
+  )
+  ((${#directories[@]} > 0)) || return 0
+  chown www-data:www-data -- "${directories[@]}"
+  log "repaired ownership of ${#directories[@]} wp-content directories not owned by www-data"
 }
 
 prepare_core() {

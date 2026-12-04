@@ -129,6 +129,38 @@ docker exec "$site" sh -ec '
 ' || fail 'permission repair changed the private storage directory'
 docker rm -f -v "$site" >/dev/null
 
+# --- folders a root process created later are handed back on every start ----
+# For example WP-CLI run with --allow-root creating uploads/2026/11. Only the
+# top level of wp-content and the year and month folders are repaired; deeper
+# folders, files and anything outside wp-content are left alone.
+in_volumes "$core" "$data" '
+  c=/var/www/site-data/wp-content
+  mkdir -p "$c/uploads/2026/11/deeper" "$c/root-top"
+  touch "$c/uploads/2026/11/root-file.txt"
+  chown root:root "$c/uploads/2026" "$c/uploads/2026/11" "$c/uploads/2026/11/deeper" "$c/uploads/2026/11/root-file.txt" "$c/root-top"
+  chown www-data:root "$c/plugins"
+'
+site="$(start_site "$image" -v "$core:/opt/icool/wordpress" -v "$data:/var/www/site-data")"
+docker exec "$site" sh -ec '
+  c=/var/www/site-data/wp-content
+  for d in "$c/uploads/2026" "$c/uploads/2026/11" "$c/root-top" "$c/plugins"; do
+    test "$(stat -c "%U:%G" "$d")" = www-data:www-data
+  done
+  test "$(stat -c "%U:%G" "$c/uploads/2026/11/deeper")" = root:root
+  test "$(stat -c "%U:%G" "$c/uploads/2026/11/root-file.txt")" = root:root
+  test "$(stat -c "%a %U:%G" /var/www/site-data/wpmh-private)" = "700 www-data:www-data"
+' || fail 'startup did not repair root-owned wp-content folders as expected'
+docker logs "$site" 2>&1 | grep -Fq 'repaired ownership of 4 wp-content directories not owned by www-data' ||
+  fail 'startup did not log the repaired folders'
+docker rm -f -v "$site" >/dev/null
+
+# A start with nothing to repair stays quiet.
+site="$(start_site "$image" -v "$core:/opt/icool/wordpress" -v "$data:/var/www/site-data")"
+if docker logs "$site" 2>&1 | grep -Fq 'repaired ownership'; then
+  fail 'startup reported a repair when nothing needed one'
+fi
+docker rm -f -v "$site" >/dev/null
+
 # --- PHP-FPM limit is published in whole seconds -----------------------------
 for pair in 2m:120 1h:3600 45:45 0:0; do
   site="$(start_site "$image" -e "PHP_FPM_REQUEST_TERMINATE_TIMEOUT=${pair%%:*}")"

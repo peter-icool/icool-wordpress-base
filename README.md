@@ -12,7 +12,7 @@ production secrets.
 Images are published to GitHub Container Registry:
 
 ```text
-ghcr.io/peter-icool/icool-wordpress-base-public:0.6.0-php8.4
+ghcr.io/peter-icool/icool-wordpress-base-public:0.6.1-php8.4
 ```
 
 For production, pin the tag and image digest. Never use `latest` or a floating
@@ -50,7 +50,7 @@ placeholder credentials. Do not reuse them in deployment environments.
 
 The private release repository publishes the PHP 8.4 image. This
 repository is the public source snapshot for those images and is synchronized
-after each release. The current snapshot corresponds to **0.6.0**. GitHub
+after each release. The current snapshot corresponds to **0.6.1**. GitHub
 Actions in this repository run CI only.
 
 ## Security reporting

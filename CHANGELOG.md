@@ -2,6 +2,12 @@
 
 ## [Unreleased]
 
+## [0.6.1] - 2026-12-04
+
+### Fixed
+
+- Hand back to `www-data` on every start the folders at the top level of `wp-content` and the year and month folders of `uploads` that are not owned by `www-data`, and log how many were changed. A process running as root, such as WP-CLI started with `--allow-root`, could leave for example `uploads/2026/11` owned by root, and every later upload into it failed, because the full ownership repair runs only on the first start. Deeper folders and files are not checked, so start-up time does not grow with the number of uploads.
+
 ## [0.6.0] - 2026-12-02
 
 ### Changed
